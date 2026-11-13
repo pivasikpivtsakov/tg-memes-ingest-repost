@@ -116,9 +116,8 @@ class MemesSender:
         except Exception as e:
             logger.warning(
                 f"{media_type.capitalize()} #{media.id} could not be retrieved from MinIO "
-                f"(key: {media.file_path}): {e}. Marking as sent to avoid retrying"
+                f"(key: {media.file_path}): {e}. NOT marked as sent, will retry on next run."
             )
-            await self.media_service.mark_media_as_sent(media.id)
             return False
         
         # Prepare caption
@@ -205,12 +204,10 @@ class MemesSender:
             return False
             
         except (FileReferenceExpiredError, MediaEmptyError) as e:
-            # File reference issues - mark as sent to avoid infinite retries
             logger.error(
                 f"Telegram media error for {media_type} #{media.id}: {e}. "
-                f"Marking as sent to avoid retries."
+                f"NOT marked as sent, will retry on next run."
             )
-            await self.media_service.mark_media_as_sent(media.id)
             return False
             
         except Exception as e:
@@ -232,9 +229,8 @@ class MemesSender:
             except Exception as e:
                 logger.warning(
                     f"{media.media_type.capitalize()} #{media.id} could not be retrieved from MinIO "
-                    f"(key: {media.file_path}): {e}. Marking as sent to avoid retrying"
+                    f"(key: {media.file_path}): {e}. NOT marked as sent, will retry on next run."
                 )
-                await self.media_service.mark_media_as_sent(media.id)
                 continue
 
             file_buffer = BytesIO(media_data)
@@ -262,20 +258,18 @@ class MemesSender:
                 supports_streaming=True,
             )
             messages: list[Message] = sent if isinstance(sent, list) else [sent]
-            if len(messages) != len(attempt_ids):
+            posted_message_ids = {
+                media_id: message.id
+                for media_id, message in zip(attempt_ids, messages, strict=False)
+            }
+            if len(posted_message_ids) != len(attempt_ids):
                 logger.warning(
                     "Album send returned %s messages for %s files (%s)",
                     len(messages),
                     len(attempt_ids),
                     ids_preview,
                 )
-            await self.media_service.mark_medias_as_sent(
-                attempt_ids,
-                posted_message_ids={
-                    media_id: message.id
-                    for media_id, message in zip(attempt_ids, messages, strict=False)
-                },
-            )
+            await self.media_service.mark_medias_as_sent(posted_message_ids)
             logger.info(
                 f"✓ Successfully sent album ({ids_preview}) to {self.target_chat_id}"
             )
@@ -291,9 +285,8 @@ class MemesSender:
         except (FileReferenceExpiredError, MediaEmptyError) as e:
             logger.error(
                 f"Telegram media error for album ({ids_preview}): {e}. "
-                f"Marking as sent to avoid retries."
+                f"NOT marked as sent, will retry on next run."
             )
-            await self.media_service.mark_medias_as_sent(attempt_ids)
             return False
 
         except Exception as e:

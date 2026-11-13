@@ -27,7 +27,15 @@ class ObjectRepository(S3Repository):
         )
 
     def delete(self, key: str) -> None:
-        self._s3.delete_object(Bucket=self._bucket, Key=key)
+        # MinIO sometimes answers IncompleteBody to a DELETE with no body.
+        # The same request succeeds on retry, and S3 delete is idempotent.
+        for attempt in range(3):
+            try:
+                self._s3.delete_object(Bucket=self._bucket, Key=key)
+                return
+            except ClientError as exc:
+                if attempt == 2 or self._error_code(exc) != "IncompleteBody":
+                    raise
 
     @staticmethod
     def key_for(file_hash: str, extension: str) -> str:

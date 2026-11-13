@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from datetime import datetime
 
 from pydantic import BaseModel
-from sqlalchemy import delete, func, insert, select, text, update
+from sqlalchemy import case, delete, func, insert, select, text, update
 
 from shared.db.models import Media, MediaType
 from shared.db.repositories.base import PostgresRepository
@@ -133,45 +133,38 @@ class MediaRepository(PostgresRepository):
                 return None
             return self._to_metadata(media)
 
-    async def mark_as_sent(self, media_id: int, *, posted_message_id: int | None = None) -> bool:
-        values: dict[str, object] = {
-            Media.is_sent_tg.key: True,
-            Media.posted_at_tg.key: func.current_timestamp(),
-        }
-        if posted_message_id is not None:
-            values[Media.posted_message_id.key] = posted_message_id
-        async with self._session() as session:
-            stmt = update(Media).where(Media.id == media_id).values(values)
-            result = await session.execute(stmt)
-            return result.rowcount > 0
-
-    async def mark_many_as_sent(
-        self,
-        media_ids: list[int],
-        posted_message_ids: dict[int, int] | None = None,
-    ) -> int:
-        if not media_ids:
-            return 0
-        if posted_message_ids is not None:
-            updated = 0
-            for media_id in media_ids:
-                if await self.mark_as_sent(
-                    media_id,
-                    posted_message_id=posted_message_ids.get(media_id),
-                ):
-                    updated += 1
-            return updated
+    async def mark_as_sent(self, media_id: int, *, posted_message_id: int) -> bool:
         async with self._session() as session:
             stmt = (
                 update(Media)
-                .where(Media.id.in_(media_ids))
+                .where(Media.id == media_id)
                 .values({
                     Media.is_sent_tg.key: True,
                     Media.posted_at_tg.key: func.current_timestamp(),
+                    Media.posted_message_id.key: posted_message_id,
                 })
             )
             result = await session.execute(stmt)
-            return result.rowcount or 0
+            return result.rowcount > 0
+
+    async def mark_many_as_sent(self, posted_message_ids: Mapping[int, int]) -> int:
+        if not posted_message_ids:
+            return 0
+        async with self._session() as session:
+            stmt = (
+                update(Media)
+                .where(Media.id.in_(posted_message_ids))
+                .values({
+                    Media.is_sent_tg.key: True,
+                    Media.posted_at_tg.key: func.current_timestamp(),
+                    Media.posted_message_id.key: case(
+                        dict(posted_message_ids),
+                        value=Media.id,
+                    ),
+                })
+            )
+            result = await session.execute(stmt)
+            return result.rowcount
 
     async def list_unsent_album_siblings(
         self,

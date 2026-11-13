@@ -140,12 +140,7 @@ class MediaService:
             order_direction=order_direction,
         )
 
-    async def mark_media_as_sent(
-        self,
-        media_id: int,
-        *,
-        posted_message_id: int | None = None,
-    ) -> bool:
+    async def mark_media_as_sent(self, media_id: int, *, posted_message_id: int) -> bool:
         updated = await self._media.mark_as_sent(
             media_id,
             posted_message_id=posted_message_id,
@@ -156,21 +151,14 @@ class MediaService:
             logger.warning(f"Media #{media_id} not found")
         return updated
 
-    async def mark_medias_as_sent(
-        self,
-        media_ids: list[int],
-        posted_message_ids: dict[int, int] | None = None,
-    ) -> int:
-        if not media_ids:
+    async def mark_medias_as_sent(self, posted_message_ids: dict[int, int]) -> int:
+        if not posted_message_ids:
             return 0
-        updated = await self._media.mark_many_as_sent(
-            media_ids,
-            posted_message_ids=posted_message_ids,
-        )
+        updated = await self._media.mark_many_as_sent(posted_message_ids)
         if updated:
-            logger.info(f"Media {media_ids} marked as sent")
+            logger.info(f"Media {list(posted_message_ids)} marked as sent")
         else:
-            logger.warning(f"Media {media_ids} not found")
+            logger.warning(f"Media {list(posted_message_ids)} not found")
         return updated
 
     async def get_unsent_album_siblings(
