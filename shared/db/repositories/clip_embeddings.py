@@ -71,6 +71,13 @@ class ClipEmbeddingRepository(MediaIndexRepository[ClipEmbeddingRow]):
             async for rows in results.partitions():
                 yield [StoredClipEmbedding(media_id=row.media_id, embedding=row.embedding) for row in rows]
 
+    async def distinct_models(self) -> list[str]:
+        async with self._session() as session:
+            result = await session.execute(
+                select(MediaClipEmbedding.model).distinct().order_by(MediaClipEmbedding.model)
+            )
+            return list(result.scalars().all())
+
     async def nearest(self, query: np.ndarray, *, limit: int, ef_search: int) -> list[ClipMatch]:
         distance = MediaClipEmbedding.embedding.cosine_distance(query)
         stmt = (

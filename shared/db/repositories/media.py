@@ -213,6 +213,24 @@ class MediaRepository(PostgresRepository):
             result = await session.execute(delete(Media).where(Media.id == media_id))
             return result.rowcount > 0
 
+    async def delete_if_unsent(self, media_id: int) -> str | None:
+        # A stale snapshot must not remove a sent row, a channel link, or an album frame.
+        async with self._session() as session:
+            result = await session.execute(
+                delete(Media)
+                .where(
+                    Media.id == media_id,
+                    Media.is_sent_tg == False,
+                    Media.posted_message_id.is_(None),
+                    Media.grouped_id.is_(None),
+                )
+                .returning(Media.file_path)
+            )
+            row = result.first()
+            if row is None:
+                return None
+            return row[0]
+
     async def list_by_posted_at_range(
         self,
         start: datetime,
