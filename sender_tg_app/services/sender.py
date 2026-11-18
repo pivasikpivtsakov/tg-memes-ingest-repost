@@ -9,6 +9,9 @@ from telethon.tl.types import (
     DocumentAttributeVideo,
     DocumentAttributeSticker,
     InputStickerSetEmpty,
+    User,
+    Chat,
+    Channel,
 )
 
 from sender_tg_app.services.video_thumbnail import generate_video_thumbnail, needs_own_thumbnail
@@ -24,15 +27,15 @@ class MemesSender:
         client: TelegramClient, 
         media_service: MediaService,
         target_chat_id: str,
-        include_caption: bool = True
-    ):
+        include_caption: bool = True,
+    ) -> None:
         self.client = client
         self.media_service = media_service
         self.target_chat_id = target_chat_id
         self.include_caption = include_caption
         self._resolved_entity = None
     
-    async def _ensure_entity_resolved(self):
+    async def _ensure_entity_resolved(self) -> User | Chat | Channel:
         """Resolve the target entity if not already resolved."""
         if self._resolved_entity is None:
             try:

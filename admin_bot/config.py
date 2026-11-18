@@ -2,7 +2,7 @@ from shared.config import BaseConfig
 
 
 class AdminBotConfig(BaseConfig):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self._bot_token = self._config_data.get("admin_bot_token")
         self._default_locale = self._config_data.get("admin_bot_default_locale", "ru")

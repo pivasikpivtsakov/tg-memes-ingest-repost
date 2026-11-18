@@ -1,7 +1,15 @@
 import logging
 import os
 from telethon import events, TelegramClient
-from telethon.tl.types import DocumentAttributeVideo, DocumentAttributeFilename, DocumentAttributeSticker
+from telethon.tl.types import (
+    Channel,
+    Document,
+    DocumentAttributeFilename,
+    DocumentAttributeSticker,
+    DocumentAttributeVideo,
+    User,
+)
+from telethon.tl.custom.message import Message
 
 from ingestion_app.config import config
 from shared.db.models import MediaType
@@ -26,7 +34,7 @@ redis_client = create_redis(config.redis_url)
 allowed_chats = AllowedChatsService(redis=redis_client)
 
 
-def get_sender_name(sender) -> str:
+def get_sender_name(sender: User | Channel) -> str:
     if getattr(sender, 'first_name', None) and getattr(sender, 'last_name', None):
         return f"{sender.first_name} {sender.last_name}"
     if getattr(sender, 'title', None):
@@ -34,25 +42,35 @@ def get_sender_name(sender) -> str:
     return 'Unknown'
 
 
-def extract_video_attributes(video):
+def extract_video_attributes(
+    video: Document,
+) -> tuple[int, int, float, str | None, bool | None, bool, str | None]:
     """Extract width, height, duration, codec, round/sticker flags, and filename from video attributes."""
-    width = height = duration = video_codec = round_message = filename = None
+    video_attrs = []
+    filename: str | None = None
     video_sticker = False
     for attr in video.attributes:
         if isinstance(attr, DocumentAttributeVideo):
-            width, height, duration = attr.w, attr.h, attr.duration
-            video_codec = attr.video_codec
-            round_message = attr.round_message
+            video_attrs.append(attr)
         elif isinstance(attr, DocumentAttributeFilename):
             filename = attr.file_name
         elif isinstance(attr, DocumentAttributeSticker):
             video_sticker = True
-    if not video_sticker and (getattr(video, 'mime_type', None) or '').lower() == 'video/webm':
+    video_attr = video_attrs[-1]
+    if not video_sticker and video.mime_type.lower() == 'video/webm':
         video_sticker = True
-    return width, height, duration, video_codec, round_message, video_sticker, filename
+    return (
+        video_attr.w,
+        video_attr.h,
+        video_attr.duration,
+        video_attr.video_codec,
+        video_attr.round_message,
+        video_sticker,
+        filename,
+    )
 
 
-def determine_video_extension(video, filename):
+def determine_video_extension(video: Document, filename: str | None) -> str:
     """Determine video file extension from filename or mime_type."""
     file_ext = 'mp4'
     if filename:
@@ -68,7 +86,7 @@ def determine_video_extension(video, filename):
 
 async def save_media_from_message(
     client: TelegramClient,
-    message,
+    message: Message,
     *,
     chat_id: int,
     sender_id: int,
@@ -101,13 +119,6 @@ async def save_media_from_message(
         created_at = photo.date
     elif message.video:
         video = message.video
-
-        if video.size > MAX_VIDEO_SIZE_BYTES:
-            logger.info(
-                f"Message #{message_id} video too large "
-                f"({video.size / (1024 * 1024):.2f} MB > 50 MB). Skipping."
-            )
-            return
 
         logger.info(
             f"Message #{message_id} contains a video (ID: {video.id}, "
@@ -187,6 +198,10 @@ async def _handle_new_message(client: TelegramClient, event: events.NewMessage.E
             f"in '{chat_title}' (Chat ID: {chat_id}): {message_text}"
         )
 
+        eligible = _saveable_items([event.message])
+        if not eligible:
+            return
+
         if should_save:
             await save_media_from_message(
                 client,
@@ -200,7 +215,7 @@ async def _handle_new_message(client: TelegramClient, event: events.NewMessage.E
         logger.error(f"Error handling message: {e}", exc_info=True)
 
 
-def _saveable_album_items(messages):
+def _saveable_items(messages: list[Message]) -> list[tuple[int, Message]]:
     eligible = []
     for position, message in enumerate(messages):
         if message.photo:
@@ -247,7 +262,7 @@ async def _handle_album(client: TelegramClient, event: events.Album.Event) -> No
             )
             return
 
-        eligible = _saveable_album_items(event.messages)
+        eligible = _saveable_items(event.messages)
         if not eligible:
             return
 

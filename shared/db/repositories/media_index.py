@@ -3,7 +3,7 @@ from collections.abc import Collection
 from enum import StrEnum
 from typing import ClassVar
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import ColumnElement, exists, func, select
 
 from shared.db.models import Media, MediaClipEmbedding, MediaOcr
 from shared.db.repositories.base import PostgresRepository
@@ -24,7 +24,7 @@ class MediaIndexRepository[RowT](PostgresRepository, ABC):
     async def insert_many(self, rows: list[RowT]) -> int:
         """Insert rows, skipping medias another indexer process already stored."""
 
-    def _not_indexed(self):
+    def _not_indexed(self) -> ColumnElement[bool]:
         return ~exists().where(self.index_model.media_id == Media.id)
 
     async def list_missing(

@@ -1,8 +1,10 @@
+from typing import Any
+
 from botocore.exceptions import ClientError
 
 
 class S3Repository:
-    def __init__(self, *, client, bucket: str) -> None:
+    def __init__(self, *, client: Any, bucket: str) -> None:
         self._s3 = client
         self._bucket = bucket
 

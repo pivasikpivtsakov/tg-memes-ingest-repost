@@ -16,7 +16,7 @@ def to_async_database_url(database_url: str) -> str:
 class AsyncDatabaseManager:
     """Async SQLAlchemy engine and session factory. Does not migrate schema."""
 
-    def __init__(self, database_url: str):
+    def __init__(self, database_url: str) -> None:
         self.database_url = to_async_database_url(database_url)
         self.engine = create_async_engine(
             self.database_url,

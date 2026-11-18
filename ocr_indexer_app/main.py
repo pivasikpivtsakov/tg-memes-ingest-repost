@@ -17,7 +17,7 @@ _FRAME_MAX_SIDE = 1280
 class OcrIndexerApp(AbstractIndexerApp[OcrRow, OcrIndexerConfig]):
     repository_cls = OcrRepository
 
-    def __init__(self, config: OcrIndexerConfig):
+    def __init__(self, config: OcrIndexerConfig) -> None:
         super().__init__(config)
         self.config = config
         self.reader = MemeTextReader(

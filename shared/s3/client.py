@@ -1,3 +1,5 @@
+from typing import Any
+
 import boto3
 
 
@@ -7,7 +9,7 @@ def create_s3_client(
     access_key: str,
     secret_key: str,
     secure: bool = False,
-):
+) -> Any:
     scheme = "https" if secure else "http"
     return boto3.client(
         "s3",

@@ -44,7 +44,7 @@ class AbstractIndexerApp[RowT, ConfigT: BaseIndexerConfig](ABC):
     repository_cls: type[MediaIndexRepository[RowT]]
     config: ConfigT
 
-    def __init__(self, config: ConfigT):
+    def __init__(self, config: ConfigT) -> None:
         self.config = config
         self.index_service = self._create_index_service()
         # Undecodable or missing files; retried after a restart.

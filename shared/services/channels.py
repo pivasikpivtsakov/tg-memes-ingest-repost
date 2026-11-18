@@ -101,14 +101,18 @@ def parse_channel_target(raw: str) -> ChannelTarget | None:
     return None
 
 
-def _label_for(entity) -> str:
+def _label_for(entity: types.User | types.Chat | types.Channel) -> str:
     title = getattr(entity, "title", None) or "Unknown"
     username = getattr(entity, "username", None)
     username_part = f"@{username}" if username else "no username"
     return f"{title} ({username_part})"
 
 
-def _from_entity(entity, *, already_member: bool = False) -> ChannelResult:
+def _from_entity(
+    entity: types.User | types.Chat | types.Channel,
+    *,
+    already_member: bool = False,
+) -> ChannelResult:
     username = getattr(entity, "username", None)
     return ChannelResult(
         already_member=already_member,
@@ -119,7 +123,7 @@ def _from_entity(entity, *, already_member: bool = False) -> ChannelResult:
     )
 
 
-def _chat_from_updates(result):
+def _chat_from_updates(result: types.Updates) -> types.Chat | types.Channel | None:
     chats = getattr(result, "chats", None) or []
     for chat in chats:
         if getattr(chat, "broadcast", False) or getattr(chat, "megagroup", False):
@@ -129,7 +133,10 @@ def _chat_from_updates(result):
     return None
 
 
-async def _mute(client: TelegramClient, entity) -> None:
+async def _mute(
+    client: TelegramClient,
+    entity: types.User | types.Chat | types.Channel,
+) -> None:
     await client(functions.account.UpdateNotifySettingsRequest(
         peer=entity,
         settings=types.InputPeerNotifySettings(
@@ -140,7 +147,10 @@ async def _mute(client: TelegramClient, entity) -> None:
     ))
 
 
-async def _get_entity(client: TelegramClient, target: ChannelTarget):
+async def _get_entity(
+    client: TelegramClient,
+    target: ChannelTarget,
+) -> types.User | types.Chat | types.Channel:
     if target.kind is ChannelTargetKind.USERNAME:
         return await client.get_entity(f"@{target.value}")
     if target.kind is ChannelTargetKind.ID:

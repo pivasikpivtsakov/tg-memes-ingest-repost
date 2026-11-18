@@ -25,7 +25,7 @@ class MediaIndexService[RowT]:
         minio_secret_key: str,
         minio_bucket: str,
         minio_secure: bool = False,
-    ):
+    ) -> None:
         self._db = AsyncDatabaseManager(database_url)
         self._index = repository_cls(self._db)
         self._objects = ObjectRepository(

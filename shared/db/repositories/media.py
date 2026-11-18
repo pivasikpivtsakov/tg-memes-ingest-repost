@@ -72,7 +72,7 @@ class MediaRepository(PostgresRepository):
         file_size: int,
         width: int | None,
         height: int | None,
-        duration: int | None,
+        duration: int | float | None,
         mime_type: str | None,
         created_at: datetime,
         video_codec: str | None,

@@ -6,7 +6,7 @@ class ClipIndexerConfig(BaseIndexerConfig):
     key_prefix = 'clip_indexer'
     default_batch_size = 32
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
         # CLIP-specific settings

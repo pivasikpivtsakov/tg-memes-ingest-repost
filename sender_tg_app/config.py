@@ -2,7 +2,7 @@ from shared.sender_base import BaseSenderConfig
 
 
 class TelegramSenderConfig(BaseSenderConfig):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         
         # Sender-specific settings

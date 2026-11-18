@@ -11,7 +11,7 @@ class BaseConfig:
     Each app should inherit from this and add its specific settings.
     """
     
-    def __init__(self):
+    def __init__(self) -> None:
         # Get project root directory (parent of shared directory)
         self._project_root = Path(__file__).parent.parent.resolve()
         

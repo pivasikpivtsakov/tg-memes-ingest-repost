@@ -6,7 +6,7 @@ class OcrIndexerConfig(BaseIndexerConfig):
     key_prefix = 'ocr_indexer'
     default_batch_size = 16
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
         # OCR-specific settings

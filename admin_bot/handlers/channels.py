@@ -5,7 +5,7 @@ from html import escape
 from aiogram import F, Router
 from aiogram.filters import BaseFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from aiogram.utils.i18n import gettext as _
 from telethon import TelegramClient
 from telethon.errors import (
@@ -19,6 +19,7 @@ from telethon.errors import (
 )
 
 from admin_bot.forms.menu import (
+    bound_bot,
     clear_extra_messages,
     remember_panel_messages,
     show_panel,
@@ -123,7 +124,7 @@ def _list_chunks(chats: dict[int, str]) -> list[str]:
     return chunks
 
 
-def _channels_markup():
+def _channels_markup() -> InlineKeyboardMarkup:
     return channels_kb(
         add_text=_("channels.btn_add"),
         refresh_text=_("channels.btn_refresh"),
@@ -147,7 +148,7 @@ async def _show_list(
     chunks = _list_chunks(chats)
     markup = _channels_markup()
     await clear_extra_messages(
-        bot=callback.message.bot,
+        bot=bound_bot(callback.message),
         chat_id=callback.message.chat.id,
         state=state,
     )
@@ -186,7 +187,7 @@ async def confirm_delete_from_command(
     chats = await allowed_chats.all()
     label = chats.get(delete_chat_id, str(delete_chat_id))
     await show_panel_from_chat(
-        bot=message.bot,
+        bot=bound_bot(message),
         chat_id=message.chat.id,
         state=state,
         text=_("channels.remove_confirm").format(label=escape(label)),
@@ -228,7 +229,7 @@ async def refresh_channel_labels(
     await callback.answer()
     if isinstance(callback.message, Message):
         await clear_extra_messages(
-            bot=callback.message.bot,
+            bot=bound_bot(callback.message),
             chat_id=callback.message.chat.id,
             state=state,
         )

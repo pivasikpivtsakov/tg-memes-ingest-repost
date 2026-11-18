@@ -22,7 +22,7 @@ class MediaService:
         minio_secret_key: str,
         minio_bucket: str,
         minio_secure: bool = False,
-    ):
+    ) -> None:
         self._db = AsyncDatabaseManager(database_url)
         self._media = MediaRepository(self._db)
         self._objects = ObjectRepository(
@@ -70,7 +70,7 @@ class MediaService:
         caption: str | None = None,
         width: int | None = None,
         height: int | None = None,
-        duration: int | None = None,
+        duration: int | float | None = None,
         mime_type: str | None = None,
         file_extension: str | None = None,
         video_codec: str | None = None,

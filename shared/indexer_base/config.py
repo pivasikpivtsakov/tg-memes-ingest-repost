@@ -7,7 +7,7 @@ class BaseIndexerConfig(BaseConfig):
     key_prefix: str
     default_batch_size: int
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
         self._poll_interval = self._config_data.get(f'{self.key_prefix}_poll_interval', 5)

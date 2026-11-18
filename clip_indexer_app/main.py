@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 class ClipIndexerApp(AbstractIndexerApp[ClipEmbeddingRow, ClipIndexerConfig]):
     repository_cls = ClipEmbeddingRepository
 
-    def __init__(self, config: ClipIndexerConfig):
+    def __init__(self, config: ClipIndexerConfig) -> None:
         super().__init__(config)
         self.config = config
         self.encoder = ClipImageEncoder(

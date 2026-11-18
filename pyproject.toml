@@ -84,6 +84,7 @@ select = [
     "LOG",   # logging calls with the wrong arguments
     "NPY",   # deprecated numpy aliases
     "PLR1722",  # sys.exit, not the site builtin exit
+    "ANN",   # parameter and return annotations; a docstring is not a type
 ]
 ignore = [
     "SIM105",  # try/except/pass is easier to read than contextlib.suppress
@@ -95,6 +96,7 @@ ignore = [
     "RUF003",
     "RUF022",  # __all__ stays in the order the module is read
     "B027",    # empty methods are optional hooks, not forgotten abstract methods
+    "ANN401",  # Any is a type; this rule forbids it instead of requiring one
 ]
 
 [tool.ruff.lint.per-file-ignores]

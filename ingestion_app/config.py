@@ -8,7 +8,7 @@ class IngestionConfig(BaseConfig):
     Extends BaseConfig with ingestion-specific settings.
     """
     
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         
         # Ingestion-specific settings

@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 class AbstractSenderApp[ConfigT: BaseSenderConfig](ABC):
     config: ConfigT
 
-    def __init__(self, config: ConfigT):
+    def __init__(self, config: ConfigT) -> None:
         self.config = config
         self.media_service = self._create_media_service()
 

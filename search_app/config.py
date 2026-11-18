@@ -5,7 +5,7 @@ from shared.device import DeviceChoice, validate_device
 
 
 class SearchAppConfig(BaseConfig):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
         self._search_device = self._config_data.get('search_device', 'auto')
