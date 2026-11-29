@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from datetime import datetime
 
 from pydantic import BaseModel
-from sqlalchemy import case, delete, func, insert, select, text, update
+from sqlalchemy import bindparam, case, delete, func, insert, select, text, update
 
 from shared.db.models import Media, MediaType
 from shared.db.repositories.base import PostgresRepository
@@ -249,3 +249,29 @@ class MediaRepository(PostgresRepository):
                     for media_id, message_id in posted_message_ids.items()
                 ],
             )
+
+    async def mark_sent_at_post_dates(self, posted_at_by_message_id: Mapping[int, datetime]) -> int:
+        if not posted_at_by_message_id:
+            return 0
+        stmt = (
+            update(Media)
+            .where(
+                Media.posted_message_id == bindparam("b_message_id"),
+                Media.posted_at_tg.is_(None),
+            )
+            .values({
+                Media.is_sent_tg.key: True,
+                Media.posted_at_tg.key: bindparam("b_posted_at"),
+            })
+        )
+        # A Session would treat a list of parameters as an ORM bulk update by primary key.
+        async with self._session() as session:
+            connection = await session.connection()
+            result = await connection.execute(
+                stmt,
+                [
+                    {"b_message_id": message_id, "b_posted_at": posted_at}
+                    for message_id, posted_at in posted_at_by_message_id.items()
+                ],
+            )
+            return result.rowcount

@@ -19,11 +19,12 @@ import numpy as np
 from botocore.exceptions import ClientError
 from PIL import Image, ImageFilter
 from telethon import TelegramClient
-from telethon.tl.types import Message, MessageMediaPhoto
+from telethon.tl.types import Message
 
 from clip_indexer_app.config import config as clip_config
 from clip_indexer_app.services import ClipImageEncoder
 from sender_tg_app.config import config
+from shared.channel_posts import post_media_type
 from shared.db.models import MediaType
 from shared.db.repositories import ClipEmbeddingRepository, MediaRepository
 from shared.db.repositories.media import MediaMetadata
@@ -49,16 +50,6 @@ _HEAD_BYTES = 64 * 1024
 # Ingestion never stores larger videos.
 _MAX_VIDEO_BYTES = 50 * 1024 * 1024
 _DECODE_ERRORS = (OSError, ValueError, IndexError, av.FFmpegError, Image.DecompressionBombError)
-
-
-def _media_type(message: Message) -> MediaType | None:
-    if message.fwd_from is not None:
-        return None
-    if isinstance(message.media, MessageMediaPhoto):
-        return MediaType.PHOTO
-    if message.document is not None and (message.document.mime_type or "").startswith("video/"):
-        return MediaType.VIDEO
-    return None
 
 
 def _empty_file() -> Path:
@@ -391,7 +382,7 @@ async def main(*, chat_id: int, min_id: int) -> int:
             logger.info(f"Scanning channel from message {min_id}, latest is {latest[0].id}")
             started = time.monotonic()
             async for message in client.iter_messages(entity, reverse=True, min_id=min_id):
-                media_type = _media_type(message)
+                media_type = post_media_type(message)
                 if media_type is None or message.id in known_posts:
                     continue
                 chunk.append((message, media_type))
