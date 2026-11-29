@@ -5,6 +5,7 @@ __pycache__/
 /deploy_the_shit.sh
 /.cursorignore
 /config.json
+/.env
 /ingestion.session
 /sender.session
 /admin.session
