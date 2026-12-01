@@ -146,9 +146,9 @@ class MediaService:
             posted_message_id=posted_message_id,
         )
         if updated:
-            logger.info(f"Media #{media_id} marked as sent")
+            logger.info(f"Media #{media_id} marked as sent", extra={"media_id": media_id})
         else:
-            logger.warning(f"Media #{media_id} not found")
+            logger.warning(f"Media #{media_id} not found", extra={"media_id": media_id})
         return updated
 
     async def mark_medias_as_sent(self, posted_message_ids: dict[int, int]) -> int:
@@ -188,7 +188,13 @@ class MediaService:
     async def delete_media_row(self, media_id: int) -> bool:
         deleted = await self._media.delete_by_id(media_id)
         if deleted:
-            logger.info(f"Media #{media_id} deleted from database")
+            logger.info(
+                f"Media #{media_id} deleted from database",
+                extra={"media_id": media_id},
+            )
         else:
-            logger.warning(f"Media #{media_id} not found in database")
+            logger.warning(
+                f"Media #{media_id} not found in database",
+                extra={"media_id": media_id},
+            )
         return deleted

@@ -46,7 +46,10 @@ class OcrIndexerApp(AbstractIndexerApp[OcrRow, OcrIndexerConfig]):
                 )
                 text = self.reader.read(frames)
             except Exception as e:
-                logger.warning(f"Failed to read text from {media.media_type} #{media.id}: {e}")
+                logger.warning(
+                    f"Failed to read text from {media.media_type} #{media.id}: {e}",
+                    extra={"media_id": media.id, "media_type": media.media_type},
+                )
                 failed_ids.append(media.id)
                 continue
             rows.append(OcrRow(

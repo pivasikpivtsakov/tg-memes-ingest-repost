@@ -47,7 +47,7 @@ class AbstractSenderApp[ConfigT: BaseSenderConfig](ABC):
             await self.media_service.dispose()
 
     def run(self) -> None:
-        setup_logging()
+        setup_logging(log_format=self.config.log_format)
         
         logger.info("=" * 60)
         self._log_startup_info()

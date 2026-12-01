@@ -144,7 +144,8 @@ class AbstractIndexerApp[RowT, ConfigT: BaseIndexerConfig](ABC):
             if data is None:
                 logger.warning(
                     f"{media.media_type.capitalize()} #{media.id} is missing from MinIO "
-                    f"(key: {media.file_path}), skipping"
+                    f"(key: {media.file_path}), skipping",
+                    extra={"media_id": media.id, "media_type": media.media_type},
                 )
                 self._failed_ids.add(media.id)
                 continue
@@ -201,7 +202,7 @@ class AbstractIndexerApp[RowT, ConfigT: BaseIndexerConfig](ABC):
 
     def run(self) -> None:
         args = self._parse_args()
-        setup_logging()
+        setup_logging(log_format=self.config.log_format)
 
         try:
             logger.info("=" * 60)

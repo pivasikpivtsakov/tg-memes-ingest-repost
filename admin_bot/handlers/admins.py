@@ -1,3 +1,5 @@
+import logging
+
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
@@ -16,6 +18,7 @@ from admin_bot.keyboards.admins import (
 from admin_bot.keyboards.start import OpenZoneCB, StartZone
 from shared.services import AdminsService
 
+logger = logging.getLogger(__name__)
 router = Router(name="admins")
 
 _is_super_admin = IsSuperAdmin()
@@ -95,6 +98,7 @@ async def remove_admin(
         await callback.answer(_("admins.not_found"), show_alert=True)
         return
     await admins.remove(user_id=callback_data.user_id)
+    logger.info("Admin %s removed", callback_data.user_id, extra={"category": "admin"})
     await _render_panel(callback=callback, state=state, admins=admins)
 
 
@@ -119,6 +123,7 @@ async def add_admin(
         await message.answer(_("admins.already"))
     else:
         await admins.add(user_id=user_id)
+        logger.info("Admin %s added", user_id, extra={"category": "admin"})
         await message.answer(_("admins.added").format(user_id=user_id))
     await state.set_state(None)
     text, markup = _panel_view(await admins.all(), await admins.super_id())

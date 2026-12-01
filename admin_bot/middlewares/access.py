@@ -1,11 +1,15 @@
 from collections.abc import Awaitable, Callable
+import logging
 from typing import Any
 
 from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject, Update, User
 from aiogram.utils.i18n import gettext as _
 
+from shared.logger import bind_user_id
 from shared.services import AdminsService
+
+logger = logging.getLogger(__name__)
 
 
 class AccessMiddleware(BaseMiddleware):
@@ -21,12 +25,17 @@ class AccessMiddleware(BaseMiddleware):
         user: User | None = data.get("event_from_user")
         if user is None:
             return None
-        is_super_admin = await self._admins.is_super(user_id=user.id)
-        if not is_super_admin and not await self._admins.contains(user_id=user.id):
-            await _reject(event)
-            return None
-        data["is_super_admin"] = is_super_admin
-        return await handler(event, data)
+        with bind_user_id(user.id):
+            is_super_admin = await self._admins.is_super(user_id=user.id)
+            if not is_super_admin:
+                is_admin = await self._admins.contains(user_id=user.id)
+                if not is_admin:
+                    logger.warning("Access denied", extra={"category": "access"})
+                    await _reject(event)
+                    return None
+            data["is_super_admin"] = is_super_admin
+            result = await handler(event, data)
+            return result
 
 
 async def _reject(event: TelegramObject) -> None:

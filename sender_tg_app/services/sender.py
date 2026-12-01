@@ -34,19 +34,34 @@ class MemesSender:
         self.target_chat_id = target_chat_id
         self.include_caption = include_caption
         self._resolved_entity = None
+        self._log = self._make_log()
+
+    def _make_log(self, **extra: object) -> logging.LoggerAdapter[logging.Logger]:
+        return logging.LoggerAdapter(
+            logger=logger,
+            extra={"category": "send", "target_chat_id": self.target_chat_id, **extra},
+            merge_extra=True,
+        )
     
     async def _ensure_entity_resolved(self) -> User | Chat | Channel:
         """Resolve the target entity if not already resolved."""
         if self._resolved_entity is None:
             try:
                 entity_id = int(self.target_chat_id)
-                logger.info(f"Resolving entity for: {entity_id}")
+                self._log.info(f"Resolving entity for: {entity_id}")
                 self._resolved_entity = await self.client.get_entity(entity_id)
-                logger.info(f"Successfully resolved entity: {self._resolved_entity.title if hasattr(self._resolved_entity, 'title') else entity_id}")
+                self._log.info(f"Successfully resolved entity: {self._resolved_entity.title if hasattr(self._resolved_entity, 'title') else entity_id}")
             except Exception as e:
-                logger.error(f"Failed to resolve entity {self.target_chat_id}: {e}")
+                self._log.error(f"Failed to resolve entity {self.target_chat_id}: {e}")
                 raise
         return self._resolved_entity
+
+    def _media_log(self, media: MediaMetadata) -> logging.LoggerAdapter[logging.Logger]:
+        return self._make_log(
+            media_id=media.id,
+            media_type=media.media_type,
+            chat_id=media.chat_id,
+        )
     
     async def send_meme(self) -> bool | None:
         """
@@ -55,17 +70,17 @@ class MemesSender:
         Returns:
             True if sent, False if send failed, None if there is nothing to send.
         """
-        logger.info(f"Attempting to send a meme to {self.target_chat_id}")
+        self._log.info(f"Attempting to send a meme to {self.target_chat_id}")
         
         await self._ensure_entity_resolved()
 
         media = await self.media_service.get_unsent_media()
 
         if media is None:
-            logger.info("No unsent memes found in database")
+            self._log.info("No unsent memes found in database")
             return None
 
-        logger.info(f"Found unsent {media.media_type} #{media.id} to send")
+        self._media_log(media).info(f"Found unsent {media.media_type} #{media.id} to send")
         return await self._send_media(media)
 
     async def _send_media(self, media: MediaMetadata) -> bool:
@@ -78,9 +93,10 @@ class MemesSender:
             grouped_id=media.grouped_id,
         )
         if len(siblings) >= 2:
-            logger.info(
+            self._log.info(
                 f"Sending album grouped_id={media.grouped_id} "
-                f"({len(siblings)} unsent items)"
+                f"({len(siblings)} unsent items)",
+                extra={"chat_id": media.chat_id},
             )
             return await self._send_album(siblings)
         if len(siblings) == 1:
@@ -93,11 +109,11 @@ class MemesSender:
         try:
             thumb_data = await asyncio.to_thread(generate_video_thumbnail, media_data)
         except Exception as e:
-            logger.warning(f"Failed to generate thumbnail for video #{media.id}: {e}. Sending without thumbnail")
+            self._media_log(media).warning(f"Failed to generate thumbnail for video #{media.id}: {e}. Sending without thumbnail")
             return None
         thumb_buffer = BytesIO(thumb_data)
         thumb_buffer.name = "thumb.jpg"
-        logger.info(f"Generated own thumbnail for video #{media.id} ({len(thumb_data)} bytes)")
+        self._media_log(media).info(f"Generated own thumbnail for video #{media.id} ({len(thumb_data)} bytes)")
         return thumb_buffer
 
     async def _send_single_meme(self, media: MediaMetadata) -> bool:
@@ -112,12 +128,13 @@ class MemesSender:
         """
         media_type = media.media_type
         is_video = media_type == MediaType.VIDEO
+        log = self._media_log(media)
         
         # Retrieve media data from MinIO
         try:
             media_data = self.media_service.get_media_data(media.file_path)
         except Exception as e:
-            logger.warning(
+            log.warning(
                 f"{media_type.capitalize()} #{media.id} could not be retrieved from MinIO "
                 f"(key: {media.file_path}): {e}. NOT marked as sent, will retry on next run."
             )
@@ -130,7 +147,7 @@ class MemesSender:
         
         # Log attempt
         caption_preview = f" with caption: '{caption[:50]}...'" if caption else ""
-        logger.info(
+        log.info(
             f"Sending {media_type} #{media.id} ({media.file_path}) "
             f"to {self.target_chat_id}{caption_preview}"
         )
@@ -192,7 +209,7 @@ class MemesSender:
                 posted_message_id=message.id,
             )
             
-            logger.info(
+            log.info(
                 f"✓ Successfully sent {media_type} #{media.id} "
                 f"(message ID: {message.id}, chat: {self.target_chat_id})"
             )
@@ -200,14 +217,14 @@ class MemesSender:
             
         except FloodWaitError as e:
             # Telegram rate limiting - need to wait
-            logger.error(
+            log.error(
                 f"FloodWaitError: Telegram requires waiting {e.seconds} seconds. "
                 f"{media_type.capitalize()} #{media.id} NOT marked as sent. Please try again later."
             )
             return False
             
         except (FileReferenceExpiredError, MediaEmptyError) as e:
-            logger.error(
+            log.error(
                 f"Telegram media error for {media_type} #{media.id}: {e}. "
                 f"NOT marked as sent, will retry on next run."
             )
@@ -215,7 +232,7 @@ class MemesSender:
             
         except Exception as e:
             # Generic error - don't mark as sent, allow retry
-            logger.error(
+            log.error(
                 f"Failed to send {media_type} #{media.id}: {e}. "
                 f"NOT marked as sent, will retry on next run."
             )
@@ -230,7 +247,7 @@ class MemesSender:
             try:
                 media_data = self.media_service.get_media_data(media.file_path)
             except Exception as e:
-                logger.warning(
+                self._media_log(media).warning(
                     f"{media.media_type.capitalize()} #{media.id} could not be retrieved from MinIO "
                     f"(key: {media.file_path}): {e}. NOT marked as sent, will retry on next run."
                 )
@@ -248,7 +265,8 @@ class MemesSender:
             return await self._send_single_meme(remaining)
 
         ids_preview = ", ".join(f"#{media_id}" for media_id in attempt_ids)
-        logger.info(
+        log = self._make_log(chat_id=medias[0].chat_id)
+        log.info(
             f"Sending album ({len(file_buffers)} files: {ids_preview}) "
             f"to {self.target_chat_id}"
         )
@@ -266,34 +284,34 @@ class MemesSender:
                 for media_id, message in zip(attempt_ids, messages, strict=False)
             }
             if len(posted_message_ids) != len(attempt_ids):
-                logger.warning(
+                log.warning(
                     "Album send returned %s messages for %s files (%s)",
                     len(messages),
                     len(attempt_ids),
                     ids_preview,
                 )
             await self.media_service.mark_medias_as_sent(posted_message_ids)
-            logger.info(
+            log.info(
                 f"✓ Successfully sent album ({ids_preview}) to {self.target_chat_id}"
             )
             return True
 
         except FloodWaitError as e:
-            logger.error(
+            log.error(
                 f"FloodWaitError: Telegram requires waiting {e.seconds} seconds. "
                 f"Album ({ids_preview}) NOT marked as sent. Please try again later."
             )
             return False
 
         except (FileReferenceExpiredError, MediaEmptyError) as e:
-            logger.error(
+            log.error(
                 f"Telegram media error for album ({ids_preview}): {e}. "
                 f"NOT marked as sent, will retry on next run."
             )
             return False
 
         except Exception as e:
-            logger.error(
+            log.error(
                 f"Failed to send album ({ids_preview}): {e}. "
                 f"NOT marked as sent, will retry on next run."
             )

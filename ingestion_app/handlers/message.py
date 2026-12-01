@@ -84,6 +84,18 @@ def determine_video_extension(video: Document, filename: str | None) -> str:
     return file_ext
 
 
+def _ingest_log(
+    *,
+    chat_id: int | None = None,
+    user_id: int | None = None,
+) -> logging.LoggerAdapter[logging.Logger]:
+    return logging.LoggerAdapter(
+        logger=logger,
+        extra={"category": "ingest", "chat_id": chat_id, "user_id": user_id},
+        merge_extra=True,
+    )
+
+
 async def save_media_from_message(
     client: TelegramClient,
     message: Message,
@@ -97,10 +109,14 @@ async def save_media_from_message(
 ) -> None:
     """Download and persist photo/video from a Telegram message."""
     message_id = message.id
+    log = _ingest_log(chat_id=chat_id, user_id=sender_id)
 
     if message.photo:
         photo = message.photo
-        logger.info(f"Message #{message_id} contains a photo (ID: {photo.id})")
+        log.info(
+            f"Message #{message_id} contains a photo (ID: {photo.id})",
+            extra={"media_type": MediaType.PHOTO},
+        )
 
         media_bytes = await client.download_media(message, file=bytes)
 
@@ -120,9 +136,10 @@ async def save_media_from_message(
     elif message.video:
         video = message.video
 
-        logger.info(
+        log.info(
             f"Message #{message_id} contains a video (ID: {video.id}, "
-            f"Size: {video.size / (1024 * 1024):.2f} MB)"
+            f"Size: {video.size / (1024 * 1024):.2f} MB)",
+            extra={"media_type": MediaType.VIDEO},
         )
 
         media_bytes = await client.download_media(message, file=bytes)
@@ -160,10 +177,14 @@ async def save_media_from_message(
         album_position=album_position,
     )
 
-    logger.info(f"{media_type.capitalize()} {'duplicate' if is_duplicate else 'saved'}: {file_path}")
+    log.info(
+        f"{media_type.capitalize()} {'duplicate' if is_duplicate else 'saved'}: {file_path}",
+        extra={"media_type": media_type},
+    )
 
 
 async def _handle_new_message(client: TelegramClient, event: events.NewMessage.Event) -> None:
+    log = _ingest_log(chat_id=event.chat_id)
     try:
         # Album items arrive through the album handler.
         if event.message.grouped_id is not None:
@@ -178,6 +199,7 @@ async def _handle_new_message(client: TelegramClient, event: events.NewMessage.E
         sender_id = sender.id
         sender_name = get_sender_name(sender)
         chat_title = getattr(chat, 'title', 'Private Chat')
+        log = _ingest_log(chat_id=chat_id, user_id=sender_id)
 
         message_text = event.message.text or '<non-text message>'
         message_id = event.message.id
@@ -193,12 +215,12 @@ async def _handle_new_message(client: TelegramClient, event: events.NewMessage.E
             and not has_markup
         )
 
-        logger.info(
+        log.info(
             f"Message #{message_id} from {sender_name} (ID: {sender_id}) "
-            f"in '{chat_title}' (Chat ID: {chat_id}): {message_text}"
+            f"in '{chat_title}' (Chat ID: {chat_id}): {message_text}",
         )
 
-        eligible = _saveable_items([event.message])
+        eligible = _saveable_items([event.message], log=log)
         if not eligible:
             return
 
@@ -212,10 +234,14 @@ async def _handle_new_message(client: TelegramClient, event: events.NewMessage.E
                 chat_title=chat_title,
             )
     except Exception as e:
-        logger.error(f"Error handling message: {e}", exc_info=True)
+        log.error(f"Error handling message: {e}", exc_info=True)
 
 
-def _saveable_items(messages: list[Message]) -> list[tuple[int, Message]]:
+def _saveable_items(
+    messages: list[Message],
+    *,
+    log: logging.LoggerAdapter[logging.Logger],
+) -> list[tuple[int, Message]]:
     eligible = []
     for position, message in enumerate(messages):
         if message.photo:
@@ -224,9 +250,10 @@ def _saveable_items(messages: list[Message]) -> list[tuple[int, Message]]:
         if message.video is None:
             continue
         if message.video.size > MAX_VIDEO_SIZE_BYTES:
-            logger.info(
+            log.info(
                 f"Message #{message.id} video too large "
-                f"({message.video.size / (1024 * 1024):.2f} MB > 50 MB). Skipping."
+                f"({message.video.size / (1024 * 1024):.2f} MB > 50 MB). Skipping.",
+                extra={"media_type": MediaType.VIDEO},
             )
             continue
         eligible.append((position, message))
@@ -234,6 +261,7 @@ def _saveable_items(messages: list[Message]) -> list[tuple[int, Message]]:
 
 
 async def _handle_album(client: TelegramClient, event: events.Album.Event) -> None:
+    log = _ingest_log(chat_id=event.chat_id)
     try:
         chat_id = event.chat_id
         if not await allowed_chats.is_allowed(chat_id=chat_id):
@@ -245,24 +273,25 @@ async def _handle_album(client: TelegramClient, event: events.Album.Event) -> No
         sender_name = get_sender_name(sender)
         chat_title = getattr(chat, 'title', 'Private Chat')
         grouped_id = event.grouped_id
+        log = _ingest_log(chat_id=chat_id, user_id=sender_id)
 
         has_any_text = any(message.text for message in event.messages)
         is_repost = any(message.fwd_from for message in event.messages)
         has_markup = any(message.reply_markup for message in event.messages)
 
-        logger.info(
+        log.info(
             f"Album {grouped_id} from {sender_name} (ID: {sender_id}) "
             f"in '{chat_title}' (Chat ID: {chat_id}): {len(event.messages)} items"
         )
 
         if has_any_text or is_repost or has_markup:
-            logger.info(
+            log.info(
                 f"Album {grouped_id} skipped "
                 f"(text={bool(has_any_text)}, forward={is_repost}, markup={has_markup})"
             )
             return
 
-        eligible = _saveable_items(event.messages)
+        eligible = _saveable_items(event.messages, log=log)
         if not eligible:
             return
 
@@ -280,17 +309,17 @@ async def _handle_album(client: TelegramClient, event: events.Album.Event) -> No
                     album_position=position if use_album else None,
                 )
             except Exception as e:
-                logger.error(
+                log.error(
                     f"Error saving album {grouped_id} item #{message.id}: {e}",
                     exc_info=True,
                 )
     except Exception as e:
-        logger.error(f"Error handling album: {e}", exc_info=True)
+        log.error(f"Error handling album: {e}", exc_info=True)
 
 
 def register_message_handler(client: TelegramClient) -> None:
     """Register new message and album event handlers."""
-    logger.info("Registering message handler")
+    logger.info("Registering message handler", extra={"category": "ingest"})
 
     @client.on(events.NewMessage())
     async def handle_new_message(event: events.NewMessage.Event) -> None:

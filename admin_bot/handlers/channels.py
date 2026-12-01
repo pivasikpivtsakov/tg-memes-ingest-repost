@@ -238,8 +238,13 @@ async def refresh_channel_labels(
         await remember_panel_messages(state=state, menu_id=callback.message.message_id)
     try:
         await allowed_chats.refresh_allowed_chat_labels(tg_client)
+        logger.info("Channel labels refreshed", extra={"category": "channel"})
     except Exception as exc:
-        logger.warning("Failed to refresh channel labels: %s", exc)
+        logger.warning(
+            "Failed to refresh channel labels: %s",
+            exc,
+            extra={"category": "channel"},
+        )
     await _show_list(
         callback=callback,
         state=state,
@@ -268,10 +273,17 @@ async def delete_channel(
     await callback.answer()
     if isinstance(callback.message, Message):
         await callback.message.edit_text(_("channels.removing"), reply_markup=None)
+    extra = {"category": "channel", "chat_id": callback_data.chat_id}
     try:
-        await allowed_chats.leave_and_unallow(tg_client, callback_data.chat_id)
+        result = await allowed_chats.leave_and_unallow(tg_client, callback_data.chat_id)
+        logger.info("Left channel %s", result.label, extra=extra)
     except Exception as exc:
-        logger.warning("Failed to leave channel %s: %s", callback_data.chat_id, exc)
+        logger.warning(
+            "Failed to leave channel %s: %s",
+            callback_data.chat_id,
+            exc,
+            extra=extra,
+        )
         if isinstance(callback.message, Message):
             await callback.message.edit_text(
                 channel_error_text(exc, fallback="channels.remove_failed"),
@@ -302,12 +314,23 @@ async def confirm_join(
     if isinstance(callback.message, Message):
         await callback.message.edit_text(_("channels.joining"), reply_markup=None)
     try:
-        await allowed_chats.join_and_allow(
+        result = await allowed_chats.join_and_allow(
             tg_client,
             ChannelTarget(kind=ChannelTargetKind(kind), value=value),
         )
+        logger.info(
+            "Joined channel %s",
+            result.label,
+            extra={"category": "channel", "chat_id": result.chat_id},
+        )
     except Exception as exc:
-        logger.warning("Failed to join channel %s:%s: %s", kind, value, exc)
+        logger.warning(
+            "Failed to join channel %s:%s: %s",
+            kind,
+            value,
+            exc,
+            extra={"category": "channel"},
+        )
         if isinstance(callback.message, Message):
             await callback.message.edit_text(channel_error_text(exc))
         return
@@ -357,7 +380,12 @@ async def _send_preview(
     try:
         result = await resolve_channel(tg_client, target)
     except Exception as exc:
-        logger.warning("Failed to resolve channel %s: %s", target, exc)
+        logger.warning(
+            "Failed to resolve channel %s: %s",
+            target,
+            exc,
+            extra={"category": "channel"},
+        )
         await message.answer(channel_error_text(exc))
         return
     await state.set_state(AddChannel.confirming)

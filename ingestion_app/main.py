@@ -43,7 +43,7 @@ async def main() -> None:
 
 
 def run() -> None:
-    setup_logging()
+    setup_logging(log_format=config.log_format)
     
     try:
         asyncio.run(main())

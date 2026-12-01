@@ -15,7 +15,6 @@ dependencies = [
     "python-crontab>=3.3.0,<4",
     "croniter>=6.0.0,<7",
     "json5>=0.12.1,<0.13",
-    "colorlog>=6.9.0,<7",
     "boto3>=1.40.48,<2",
     "sqlalchemy>=2.0.44,<3",
     "tiktok-uploader>=1.1.5,<2",

@@ -2,6 +2,8 @@ import json5
 from pathlib import Path
 from typing import Any
 
+from shared.logger import LogFormat
+
 
 class BaseConfig:
     """
@@ -46,6 +48,8 @@ class BaseConfig:
 
         # Local ML model weights (CLIP towers)
         self._models_dir = self._config_data.get('models_dir', 'models')
+
+        self._log_format = LogFormat(self._config_data.get('log_format') or LogFormat.CONSOLE)
 
     def _load_config(self) -> dict[str, Any]:
         """Load configuration from JSON file."""
@@ -164,6 +168,10 @@ class BaseConfig:
     def models_dir(self) -> Path:
         """Directory for local model weights; relative paths resolve from project root."""
         return self._project_root / self._models_dir
+
+    @property
+    def log_format(self) -> LogFormat:
+        return self._log_format
 
     @property
     def project_root(self) -> Path:

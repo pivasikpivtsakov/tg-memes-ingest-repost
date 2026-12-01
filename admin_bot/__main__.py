@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 async def main() -> None:
-    setup_logging()
+    setup_logging(log_format=config.log_format)
     i18n = build_i18n(default_locale=config.default_locale)
     redis = create_redis(config.redis_url)
     media_lookup = MediaLookup(database_url=config.database_url)

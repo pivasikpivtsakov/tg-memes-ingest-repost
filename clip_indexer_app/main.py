@@ -45,7 +45,10 @@ class ClipIndexerApp(AbstractIndexerApp[ClipEmbeddingRow, ClipIndexerConfig]):
             )
             return [self.encoder.preprocess(frame) for frame in frames]
         except Exception as e:
-            logger.warning(f"Failed to decode {media.media_type} #{media.id}: {e}")
+            logger.warning(
+                f"Failed to decode {media.media_type} #{media.id}: {e}",
+                extra={"media_id": media.id, "media_type": media.media_type},
+            )
             return None
 
     def _index_batch(self, items: list[DownloadedMedia]) -> IndexBatchResult[ClipEmbeddingRow]:
