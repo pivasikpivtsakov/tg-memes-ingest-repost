@@ -1,17 +1,19 @@
 import asyncio
 import logging
+from dataclasses import dataclass
 from io import BytesIO
+from typing import Any
 
-from telethon import TelegramClient
-from telethon.errors import FloodWaitError, FileReferenceExpiredError, MediaEmptyError
+from telethon import TelegramClient, utils
+from telethon.errors import FileReferenceExpiredError, FloodWaitError, MediaEmptyError
 from telethon.tl.types import (
-    Message,
-    DocumentAttributeVideo,
+    Channel,
+    Chat,
     DocumentAttributeSticker,
+    DocumentAttributeVideo,
+    InputMediaUploadedDocument,
     InputStickerSetEmpty,
     User,
-    Chat,
-    Channel,
 )
 
 from sender_tg_app.services.video_thumbnail import generate_video_thumbnail, needs_own_thumbnail
@@ -19,6 +21,15 @@ from shared.db.models import MediaType
 from shared.services.media import MediaMetadata, MediaService
 
 logger = logging.getLogger(__name__)
+
+# Telegram albums hold at most 10 items. A longer list goes out in pages.
+_ALBUM_LIMIT = 10
+
+
+@dataclass
+class _MemeFile:
+    media: MediaMetadata
+    kwargs: dict[str, Any]
 
 
 class MemesSender:
@@ -42,9 +53,16 @@ class MemesSender:
             extra={"category": "send", "target_chat_id": self.target_chat_id, **extra},
             merge_extra=True,
         )
+
+    def _media_log(self, media: MediaMetadata) -> logging.LoggerAdapter[logging.Logger]:
+        return self._make_log(
+            media_id=media.id,
+            media_type=media.media_type,
+            chat_id=media.chat_id,
+        )
     
-    async def _ensure_entity_resolved(self) -> User | Chat | Channel:
-        """Resolve the target entity if not already resolved."""
+    async def _resolve_target_chat(self) -> User | Chat | Channel:
+        """Resolve the destination chat once."""
         if self._resolved_entity is None:
             try:
                 entity_id = int(self.target_chat_id)
@@ -55,13 +73,6 @@ class MemesSender:
                 self._log.error(f"Failed to resolve entity {self.target_chat_id}: {e}")
                 raise
         return self._resolved_entity
-
-    def _media_log(self, media: MediaMetadata) -> logging.LoggerAdapter[logging.Logger]:
-        return self._make_log(
-            media_id=media.id,
-            media_type=media.media_type,
-            chat_id=media.chat_id,
-        )
     
     async def send_meme(self) -> bool | None:
         """
@@ -72,7 +83,7 @@ class MemesSender:
         """
         self._log.info(f"Attempting to send a meme to {self.target_chat_id}")
         
-        await self._ensure_entity_resolved()
+        await self._resolve_target_chat()
 
         media = await self.media_service.get_unsent_media()
 
@@ -81,9 +92,9 @@ class MemesSender:
             return None
 
         self._media_log(media).info(f"Found unsent {media.media_type} #{media.id} to send")
-        return await self._send_media(media)
+        return await self._send_meme_or_album(media)
 
-    async def _send_media(self, media: MediaMetadata) -> bool:
+    async def _send_meme_or_album(self, media: MediaMetadata) -> bool:
         """Send a standalone media item or the unsent remainder of its album."""
         if media.grouped_id is None:
             return await self._send_single_meme(media)
@@ -103,217 +114,222 @@ class MemesSender:
             return await self._send_single_meme(siblings[0])
         return await self._send_single_meme(media)
     
-    async def _build_own_thumbnail_if_needed(self, media: MediaMetadata, media_data: bytes) -> BytesIO | None:
-        if not needs_own_thumbnail(len(media_data)):
-            return None
-        try:
-            thumb_data = await asyncio.to_thread(generate_video_thumbnail, media_data)
-        except Exception as e:
-            self._media_log(media).warning(f"Failed to generate thumbnail for video #{media.id}: {e}. Sending without thumbnail")
-            return None
-        thumb_buffer = BytesIO(thumb_data)
-        thumb_buffer.name = "thumb.jpg"
-        self._media_log(media).info(f"Generated own thumbnail for video #{media.id} ({len(thumb_data)} bytes)")
-        return thumb_buffer
+    def _log_send_error(
+        self,
+        log: logging.LoggerAdapter[logging.Logger],
+        what: str,
+        exc: Exception,
+    ) -> bool:
+        # Leave the row unsent. The next run retries it.
+        if isinstance(exc, FloodWaitError):
+            log.error(
+                f'FloodWaitError: Telegram requires waiting {exc.seconds} seconds. '
+                f'{what} NOT marked as sent. Please try again later.'
+            )
+        elif isinstance(exc, (FileReferenceExpiredError, MediaEmptyError)):
+            log.error(
+                f'Telegram media error for {what}: {exc}. '
+                'NOT marked as sent, will retry on next run.'
+            )
+        else:
+            log.error(f'Failed to send {what}: {exc}. NOT marked as sent, will retry on next run.')
+        return False
 
-    async def _send_single_meme(self, media: MediaMetadata) -> bool:
-        """
-        Send a single meme (photo or video) to the target channel.
-        
-        Args:
-            media: MediaMetadata object with file information
-            
-        Returns:
-            bool: True if sent successfully, False otherwise
-        """
-        media_type = media.media_type
-        is_video = media_type == MediaType.VIDEO
+    async def _load_meme(self, media: MediaMetadata) -> _MemeFile | None:
         log = self._media_log(media)
-        
-        # Retrieve media data from MinIO
         try:
-            media_data = self.media_service.get_media_data(media.file_path)
+            data = self.media_service.get_media_data(media.file_path)
         except Exception as e:
             log.warning(
-                f"{media_type.capitalize()} #{media.id} could not be retrieved from MinIO "
-                f"(key: {media.file_path}): {e}. NOT marked as sent, will retry on next run."
+                f'{media.media_type.capitalize()} #{media.id} could not be retrieved from MinIO '
+                f'(key: {media.file_path}): {e}. NOT marked as sent, will retry on next run.'
             )
-            return False
-        
-        # Prepare caption
-        caption = None
-        if self.include_caption and media.caption:
-            caption = media.caption
-        
-        # Log attempt
-        caption_preview = f" with caption: '{caption[:50]}...'" if caption else ""
+            return None
+
+        # The name is the extension. Without it Telethon sends the bytes as a document.
+        file_buffer = BytesIO(data)
+        file_buffer.name = media.file_path
+        kwargs: dict[str, Any] = {
+            'file': file_buffer,
+            'caption': media.caption if self.include_caption and media.caption else None,
+            # A photo stays a photo.
+            'force_document': False,
+        }
+        if media.media_type != MediaType.VIDEO:
+            return _MemeFile(media=media, kwargs=kwargs)
+
+        # The client plays the video instead of downloading it first.
+        kwargs['supports_streaming'] = True
+        is_round = bool(media.round_message)
+        if is_round:
+            kwargs['video_note'] = True
+        if media.video_sticker:
+            kwargs['mime_type'] = media.mime_type or 'video/webm'
+            kwargs['nosound_video'] = True
+        width = media.width or 0
+        height = media.height or 0
+        # Width and height are ours. Telethon and Telegram guess them wrong.
+        if width > 1 and height > 1:
+            attributes: list[Any] = [
+                DocumentAttributeVideo(
+                    duration=media.duration or 0,
+                    w=width,
+                    h=height,
+                    supports_streaming=True,
+                    video_codec=media.video_codec,
+                    round_message=is_round,
+                    nosound=True if media.video_sticker else None,
+                )
+            ]
+            if media.video_sticker:
+                attributes.append(DocumentAttributeSticker(alt='', stickerset=InputStickerSetEmpty()))
+            kwargs['attributes'] = attributes
+        # Telegram draws no preview for a video of 10 MB or more.
+        if needs_own_thumbnail(len(data)):
+            try:
+                thumb_data = await asyncio.to_thread(generate_video_thumbnail, data)
+            except Exception as e:
+                log.warning(
+                    f'Failed to generate thumbnail for video #{media.id}: {e}. Sending without thumbnail'
+                )
+            else:
+                thumb = BytesIO(thumb_data)
+                thumb.name = 'thumb.jpg'
+                kwargs['thumb'] = thumb
+                log.info(f'Generated own thumbnail for video #{media.id} ({len(thumb_data)} bytes)')
+        return _MemeFile(media=media, kwargs=kwargs)
+
+    async def _send_one_file(self, meme_file: _MemeFile) -> bool:
+        media = meme_file.media
+        log = self._media_log(media)
+        caption = meme_file.kwargs.get('caption')
+        caption_preview = ''
+        if isinstance(caption, str) and caption:
+            shown = caption if len(caption) <= 50 else f'{caption[:50]}...'
+            caption_preview = f" with caption: '{shown}'"
         log.info(
-            f"Sending {media_type} #{media.id} ({media.file_path}) "
-            f"to {self.target_chat_id}{caption_preview}"
+            f'Sending {media.media_type} #{media.id} ({media.file_path}) '
+            f'to {self.target_chat_id}{caption_preview}'
         )
-        
         try:
-            # Wrap bytes in BytesIO with .name attribute so Telethon can detect the file type
-            # When passing raw bytes, Telethon's utils.is_image() or is_video() returns False
-            # because there's no filename/extension to check. By wrapping in BytesIO with .name,
-            # Telethon will detect the correct media type and send as the appropriate type
-            # (InputMediaUploadedPhoto for images, InputMediaUploadedDocument for videos)
-            file_buffer = BytesIO(media_data)
-            file_buffer.name = media.file_path  # e.g., "abc123....jpg" or "def456....mp4"
-            
-            # For videos, we want to send as video (supports_streaming=True)
-            # For photos, force_document=False ensures it's sent as a photo
-            kwargs = {
-                'entity': self._resolved_entity,
-                'file': file_buffer,
-                'caption': caption,
-                'force_document': False
-            }
-            
-            if is_video:
-                # Add video-specific attributes
-                kwargs['supports_streaming'] = True
-                is_round = bool(media.round_message)
-                if is_round:
-                    kwargs['video_note'] = True
-                if media.video_sticker:
-                    kwargs['mime_type'] = media.mime_type or 'video/webm'
-                    kwargs['nosound_video'] = True
-                # if we know the width and height, we add it explicitly. 
-                # telethon or telegram should not try to guess and repair it.
-                # they often do it wrong.
-                if media.width and media.height and media.width > 1 and media.height > 1:
-                    kwargs['attributes'] = [
-                        DocumentAttributeVideo(
-                            duration=media.duration or 0,
-                            w=media.width,
-                            h=media.height,
-                            supports_streaming=True,
-                            video_codec=media.video_codec,
-                            round_message=is_round,
-                            nosound=True if media.video_sticker else None,
-                        )
-                    ]
-                    if media.video_sticker:
-                        kwargs['attributes'].append(
-                            DocumentAttributeSticker(alt='', stickerset=InputStickerSetEmpty())
-                        )
-                thumb = await self._build_own_thumbnail_if_needed(media=media, media_data=media_data)
-                if thumb is not None:
-                    kwargs['thumb'] = thumb
-
-            message: Message = await self.client.send_file(**kwargs)
-
-            await self.media_service.mark_media_as_sent(
-                media.id,
-                posted_message_id=message.id,
-            )
-            
-            log.info(
-                f"✓ Successfully sent {media_type} #{media.id} "
-                f"(message ID: {message.id}, chat: {self.target_chat_id})"
-            )
-            return True
-            
-        except FloodWaitError as e:
-            # Telegram rate limiting - need to wait
-            log.error(
-                f"FloodWaitError: Telegram requires waiting {e.seconds} seconds. "
-                f"{media_type.capitalize()} #{media.id} NOT marked as sent. Please try again later."
-            )
-            return False
-            
-        except (FileReferenceExpiredError, MediaEmptyError) as e:
-            log.error(
-                f"Telegram media error for {media_type} #{media.id}: {e}. "
-                f"NOT marked as sent, will retry on next run."
-            )
-            return False
-            
+            message = await self.client.send_file(entity=self._resolved_entity, **meme_file.kwargs)
         except Exception as e:
-            # Generic error - don't mark as sent, allow retry
-            log.error(
-                f"Failed to send {media_type} #{media.id}: {e}. "
-                f"NOT marked as sent, will retry on next run."
-            )
+            return self._log_send_error(log, f'{media.media_type.capitalize()} #{media.id}', e)
+        await self.media_service.mark_media_as_sent(media.id, posted_message_id=message.id)
+        log.info(
+            f'✓ Successfully sent {media.media_type} #{media.id} '
+            f'(message ID: {message.id}, chat: {self.target_chat_id})'
+        )
+        return True
+
+    async def _send_single_meme(self, media: MediaMetadata) -> bool:
+        item = await self._load_meme(media)
+        if item is None:
             return False
+        return await self._send_one_file(item)
 
     async def _send_album(self, medias: list[MediaMetadata]) -> bool:
-        """Send unsent album items together. MinIO failures are skipped like singles."""
-        file_buffers: list[BytesIO] = []
-        attempt_ids: list[int] = []
-
+        """Load album items, then post them together. A missing MinIO object is skipped."""
+        items: list[_MemeFile] = []
         for media in medias:
-            try:
-                media_data = self.media_service.get_media_data(media.file_path)
-            except Exception as e:
-                self._media_log(media).warning(
-                    f"{media.media_type.capitalize()} #{media.id} could not be retrieved from MinIO "
-                    f"(key: {media.file_path}): {e}. NOT marked as sent, will retry on next run."
-                )
+            item = await self._load_meme(media)
+            if item is not None:
+                items.append(item)
+        if not items:
+            return False
+
+        # A round or a video sticker cannot sit in an album. It goes out alone, in place.
+        pending: list[_MemeFile] = []
+
+        async def send_batch() -> bool:
+            group = list(pending)
+            pending.clear()
+            if len(group) == 1:
+                return await self._send_one_file(group[0])
+            return await self._send_files_as_album(group)
+
+        for item in items:
+            alone = bool(item.media.round_message or item.media.video_sticker)
+            if not alone:
+                pending.append(item)
                 continue
-
-            file_buffer = BytesIO(media_data)
-            file_buffer.name = media.file_path
-            file_buffers.append(file_buffer)
-            attempt_ids.append(media.id)
-
-        if not file_buffers:
-            return False
-        if len(file_buffers) == 1:
-            remaining = next(media for media in medias if media.id == attempt_ids[0])
-            return await self._send_single_meme(remaining)
-
-        ids_preview = ", ".join(f"#{media_id}" for media_id in attempt_ids)
-        log = self._make_log(chat_id=medias[0].chat_id)
-        log.info(
-            f"Sending album ({len(file_buffers)} files: {ids_preview}) "
-            f"to {self.target_chat_id}"
-        )
-
-        try:
-            sent = await self.client.send_file(
-                entity=self._resolved_entity,
-                file=file_buffers,
-                force_document=False,
-                supports_streaming=True,
-            )
-            messages: list[Message] = sent if isinstance(sent, list) else [sent]
-            posted_message_ids = {
-                media_id: message.id
-                for media_id, message in zip(attempt_ids, messages, strict=False)
-            }
-            if len(posted_message_ids) != len(attempt_ids):
-                log.warning(
-                    "Album send returned %s messages for %s files (%s)",
-                    len(messages),
-                    len(attempt_ids),
-                    ids_preview,
-                )
-            await self.media_service.mark_medias_as_sent(posted_message_ids)
-            log.info(
-                f"✓ Successfully sent album ({ids_preview}) to {self.target_chat_id}"
-            )
+            if pending and not await send_batch():
+                return False
+            if not await self._send_one_file(item):
+                return False
+        if not pending:
             return True
+        return await send_batch()
 
-        except FloodWaitError as e:
-            log.error(
-                f"FloodWaitError: Telegram requires waiting {e.seconds} seconds. "
-                f"Album ({ids_preview}) NOT marked as sent. Please try again later."
-            )
-            return False
+    async def _send_files_as_album(self, group: list[_MemeFile]) -> bool:
+        """Send already loaded files as one Telegram album."""
+        log = self._make_log(chat_id=group[0].media.chat_id)
+        ids_preview = ', '.join(f'#{item.media.id}' for item in group)
+        log.info(f'Sending album ({len(group)} files: {ids_preview}) to {self.target_chat_id}')
 
-        except (FileReferenceExpiredError, MediaEmptyError) as e:
-            log.error(
-                f"Telegram media error for album ({ids_preview}): {e}. "
-                f"NOT marked as sent, will retry on next run."
-            )
-            return False
+        for offset in range(0, len(group), _ALBUM_LIMIT):
+            chunk = group[offset:offset + _ALBUM_LIMIT]
+            # A leftover single cannot be its own album.
+            if len(chunk) == 1:
+                if not await self._send_one_file(chunk[0]):
+                    return False
+                continue
+            chunk_ids = ', '.join(f'#{item.media.id}' for item in chunk)
+            try:
+                files = []
+                captions = []
+                for item in chunk:
+                    kwargs = item.kwargs
+                    captions.append(kwargs.get('caption') or '')
+                    # A photo stays a stream so Telethon can compress it. A video is uploaded
+                    # with its thumbnail: send_file's album path would otherwise drop both.
+                    if item.media.media_type != MediaType.VIDEO:
+                        files.append(kwargs['file'])
+                        continue
+                    attributes, mime_type = utils.get_attributes(
+                        kwargs['file'],
+                        mime_type=kwargs.get('mime_type'),
+                        attributes=kwargs.get('attributes'),
+                        supports_streaming=bool(kwargs.get('supports_streaming')),
+                        thumb=kwargs.get('thumb'),
+                    )
+                    kwargs['file'].seek(0)
+                    uploaded = await self.client.upload_file(kwargs['file'])
+                    thumb = kwargs.get('thumb')
+                    if thumb is not None:
+                        thumb.seek(0)
+                        thumb = await self.client.upload_file(thumb)
+                    # nosound_video keeps a silent clip as a video. Sound is unaffected.
+                    files.append(InputMediaUploadedDocument(
+                        file=uploaded,
+                        mime_type=mime_type,
+                        attributes=attributes,
+                        thumb=thumb,
+                        nosound_video=True,
+                    ))
+                sent = await self.client.send_file(
+                    entity=self._resolved_entity,
+                    file=files,
+                    caption=captions,
+                    force_document=False,
+                    supports_streaming=True,
+                )
+                messages = sent if isinstance(sent, list) else [sent]
+                posted = {
+                    item.media.id: message.id
+                    for item, message in zip(chunk, messages, strict=False)
+                    if message is not None
+                }
+                if len(posted) != len(chunk):
+                    log.warning(
+                        'Album send returned %s messages for %s files (%s)',
+                        len(posted),
+                        len(chunk),
+                        chunk_ids,
+                    )
+                await self.media_service.mark_medias_as_sent(posted)
+            except Exception as e:
+                return self._log_send_error(log, f'Album ({chunk_ids})', e)
 
-        except Exception as e:
-            log.error(
-                f"Failed to send album ({ids_preview}): {e}. "
-                f"NOT marked as sent, will retry on next run."
-            )
-            return False
-
+        log.info(f'✓ Successfully sent album ({ids_preview}) to {self.target_chat_id}')
+        return True

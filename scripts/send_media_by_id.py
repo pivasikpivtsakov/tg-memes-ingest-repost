@@ -25,8 +25,8 @@ async def main(media_id: int, target_chat_id: str) -> None:
                 target_chat_id=target_chat_id,
                 include_caption=config.include_caption,
             )
-            await sender._ensure_entity_resolved()
-            success = await sender._send_media(media)
+            await sender._resolve_target_chat()
+            success = await sender._send_meme_or_album(media)
         print(f"media #{media_id} sent: {success}")
     finally:
         await media_service.dispose()
